@@ -160,17 +160,19 @@ export function parsePrompt(promptText: string): ParsedPromptResult {
   else if (lower.includes('mischievous') || lower.includes('tricky') || lower.includes('sneaky')) personality = 'mischievous';
   else if (lower.includes('curious') || lower.includes('inquisitive') || lower.includes('smart')) personality = 'inquisitive';
 
-  // 6. Visual & Sound Styles based on emotion & prompt
-  let visualStyle: VisualStyleType = 'cyberpunk_cyan';
-  if (detectedEmotion === 'angry' || lower.includes('matrix') || lower.includes('green')) visualStyle = 'monochrome_matrix';
-  else if (detectedEmotion === 'love' || lower.includes('kawaii') || lower.includes('pink') || lower.includes('pastel')) visualStyle = 'kawaii_pastel';
-  else if (detectedEmotion === 'sleepy' || lower.includes('amber') || lower.includes('retro')) visualStyle = 'retro_amber';
-  else if (lower.includes('emerald') || lower.includes('cyber')) visualStyle = 'emerald_synth';
+  // 6. Visual & Sound Styles based on emotion & prompt (Default: lucky_signature #26C9F4 on #000000 OLED)
+  let visualStyle: VisualStyleType = 'lucky_signature';
+  if (lower.includes('matrix') || lower.includes('green')) visualStyle = 'monochrome_matrix';
+  else if (lower.includes('kawaii') || lower.includes('pink') || lower.includes('pastel')) visualStyle = 'kawaii_pastel';
+  else if (lower.includes('amber') || lower.includes('retro')) visualStyle = 'retro_amber';
+  else if (lower.includes('emerald') || lower.includes('cyberpunk')) visualStyle = 'cyberpunk_cyan';
+  else if (lower.includes('cartoon') || lower.includes('vibrant')) visualStyle = 'cartoon_vibrant';
 
-  let soundStyle: SoundStyleType = 'r2_chirps';
-  if (detectedEmotion === 'sleepy' || detectedEmotion === 'love') soundStyle = 'walle_emotive';
-  else if (detectedEmotion === 'happy' || detectedEmotion === 'excited') soundStyle = 'cute_squeaks';
-  else if (lower.includes('8bit') || lower.includes('arcade') || lower.includes('retro')) soundStyle = '8bit_arcade';
+  let soundStyle: SoundStyleType = 'expressive_vocal';
+  if (lower.includes('r2') || lower.includes('chirp')) soundStyle = 'r2_chirps';
+  else if (lower.includes('walle')) soundStyle = 'walle_emotive';
+  else if (lower.includes('8bit') || lower.includes('arcade')) soundStyle = '8bit_arcade';
+  else if (lower.includes('squeak')) soundStyle = 'cute_squeaks';
   else if (lower.includes('melody') || lower.includes('music')) soundStyle = 'soft_melodic';
 
   const tags = [

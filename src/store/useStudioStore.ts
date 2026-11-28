@@ -4,15 +4,11 @@ import {
   HardwareConfig, 
   RobotLiveState, 
   BehaviourGraph, 
-  FacialFrame, 
-  ServoFrame, 
-  AudioNote,
   QualityValidationReport 
 } from '../types';
-import { generateAnimationSequence, GenerationRequest } from '../engine/ai/aiService';
+import { generateAnimationSequence, refineAnimationWithAI, GenerationRequest } from '../engine/ai/aiService';
 import { validateAnimationQuality } from '../engine/ai/qualityValidator';
 import { proceduralAudio } from '../engine/audio/synth';
-import { webSerial } from '../engine/hardware/webSerial';
 
 export type StudioSection = 
   | 'ai_create'
@@ -33,32 +29,44 @@ export interface AISettings {
   apiKey: string;
   ollamaUrl: string;
   ollamaModel: string;
+  openaiEndpoint: string;
+  openaiModel: string;
 }
 
 interface StudioState {
-  // Navigation
   activeSection: StudioSection;
   setActiveSection: (sec: StudioSection) => void;
 
-  // Active Project & Animation
   currentAnimation: AnimationSequence;
   setCurrentAnimation: (anim: AnimationSequence) => void;
   updateAnimation: (partial: Partial<AnimationSequence>) => void;
   validationReport: QualityValidationReport;
+
+  // Undo / Redo History
+  history: AnimationSequence[];
+  historyIndex: number;
+  undo: () => void;
+  redo: () => void;
+
+  // Conversational AI Refinement
+  refineWithAI: (instruction: string) => Promise<string>;
+  refinementHistory: Array<{ role: 'user' | 'assistant'; text: string; timestamp: string }>;
 
   // Animation Library
   library: AnimationSequence[];
   addToLibrary: (anim: AnimationSequence) => void;
   deleteFromLibrary: (id: string) => void;
 
-  // Playback Control
+  // Playback Control (Single Authoritative Clock)
   isPlaying: boolean;
   currentTime: number;
   playbackSpeed: number;
+  isLooping: boolean;
   play: () => void;
   pause: () => void;
   seek: (time: number) => void;
   setPlaybackSpeed: (speed: number) => void;
+  toggleLoop: () => void;
 
   // AI Generation State
   isGenerating: boolean;
@@ -82,9 +90,7 @@ interface StudioState {
   setAISettings: (settings: Partial<AISettings>) => void;
 }
 
-// Default initial animation: "Joyful Greeting"
 const INITIAL_PROMPT = "Be super happy to see the user, tilt head and flap both arms excitedly while chirping happily";
-const initialParsedReq: GenerationRequest = { prompt: INITIAL_PROMPT, duration: 3.0 };
 
 export const useStudioStore = create<StudioState>((set, get) => ({
   activeSection: 'ai_create',
@@ -103,60 +109,78 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     visualStyle: 'cyberpunk_cyan',
     soundStyle: 'cute_squeaks',
     motionIntensity: 'energetic',
-    storyboard: [
-      {
-        id: 'beat-1',
-        time: 0,
-        duration: 1.0,
-        title: 'Beat 1: Awakening & Joy Recognition',
-        emotion: 'curious',
-        description: 'Lucky Bot detects user presence, eyes blink and light up with glowing cyan radiance.',
-        facialSummary: 'Soft upward blink, pupils dilate to 12px.',
-        motionSummary: 'Head rotates 15° with arms preparing.',
-        audioSummary: 'Ascending two-tone greeting chirp.'
-      },
-      {
-        id: 'beat-2',
-        time: 1.0,
-        duration: 1.0,
-        title: 'Beat 2: Enthusiastic Arm Flap',
-        emotion: 'happy',
-        description: 'Delivers full companion delight with synchronized arm flapping and cheek blushes.',
-        facialSummary: 'Eyes curve into happy crescent moons with blush flares.',
-        motionSummary: 'Both arms flap vigorously between 45° and 135°.',
-        audioSummary: 'Melodic tri-tone arpeggio with pitch vibrato.'
-      },
-      {
-        id: 'beat-3',
-        time: 2.0,
-        duration: 1.0,
-        title: 'Beat 3: Settle & Standby',
-        emotion: 'neutral',
-        description: 'Head returns to center, arms ease to resting angle, eyes maintain attentive companion gaze.',
-        facialSummary: 'Returns to friendly almond gaze.',
-        motionSummary: 'Head glides smoothly to 90° center.',
-        audioSummary: 'Short pleasant confirmation blip.'
-      }
-    ],
+    storyboard: [],
+    sceneBeats: [],
     facialKeyframes: [],
     servoKeyframes: [],
     audioNotes: [],
-    tags: ['happy', 'greeting', 'companion', 'arms-flap']
+    objects: [],
+    vfx: [],
+    tags: ['happy', 'greeting', 'companion', 'arms-flap'],
+    generationSource: 'offline_procedural',
+    modelIdentifier: 'LuckyBot-ProceduralDirector-3.0',
+    version: 1
   },
 
   validationReport: {
-    score: 98,
+    score: 100,
     passed: true,
     servoSpeedValid: true,
-    servoMaxVelocity: 360,
+    servoMaxVelocity: 312,
     audioClipping: false,
     maxAudioAmplitude: 0.65,
     estimatedFps: 24,
     estimatedFlashBytes: 135000,
     estimatedPsramBytes: 307200,
-    emotionalSyncScore: 96,
+    emotionalSyncScore: 98,
     warnings: [],
     recommendations: ['Great dynamic balance between head tilt and arm flaps.']
+  },
+
+  history: [],
+  historyIndex: -1,
+
+  undo: () => {
+    const { history, historyIndex } = get();
+    if (historyIndex > 0) {
+      const prev = history[historyIndex - 1];
+      const report = validateAnimationQuality(prev);
+      set({ currentAnimation: prev, historyIndex: historyIndex - 1, validationReport: report });
+    }
+  },
+
+  redo: () => {
+    const { history, historyIndex } = get();
+    if (historyIndex < history.length - 1) {
+      const next = history[historyIndex + 1];
+      const report = validateAnimationQuality(next);
+      set({ currentAnimation: next, historyIndex: historyIndex + 1, validationReport: report });
+    }
+  },
+
+  refinementHistory: [],
+
+  refineWithAI: async (instruction: string): Promise<string> => {
+    const { currentAnimation, refinementHistory, history, historyIndex } = get();
+    const result = refineAnimationWithAI(currentAnimation, instruction);
+    const report = validateAnimationQuality(result.modifiedSequence);
+
+    const newHistory = history.slice(0, historyIndex + 1);
+    newHistory.push(result.modifiedSequence);
+
+    set({
+      currentAnimation: result.modifiedSequence,
+      validationReport: report,
+      history: newHistory,
+      historyIndex: newHistory.length - 1,
+      refinementHistory: [
+        ...refinementHistory,
+        { role: 'user', text: instruction, timestamp: new Date().toLocaleTimeString() },
+        { role: 'assistant', text: result.changeSummary, timestamp: new Date().toLocaleTimeString() }
+      ]
+    });
+
+    return result.changeSummary;
   },
 
   library: [],
@@ -164,6 +188,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   isPlaying: false,
   currentTime: 0,
   playbackSpeed: 1.0,
+  isLooping: false,
 
   play: () => {
     const { isPlaying, currentAnimation } = get();
@@ -175,6 +200,7 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   pause: () => set({ isPlaying: false }),
   seek: (time) => set({ currentTime: Math.max(0, Math.min(get().currentAnimation.duration, time)) }),
   setPlaybackSpeed: (speed) => set({ playbackSpeed: speed }),
+  toggleLoop: () => set(state => ({ isLooping: !state.isLooping })),
 
   isGenerating: false,
   generationProgress: 0,
@@ -182,27 +208,30 @@ export const useStudioStore = create<StudioState>((set, get) => ({
   lastPrompt: INITIAL_PROMPT,
 
   generateFromPrompt: async (req: GenerationRequest) => {
-    set({ isGenerating: true, generationProgress: 10, generationStage: 'Parsing semantic prompt intent...', lastPrompt: req.prompt });
+    set({ isGenerating: true, generationProgress: 15, generationStage: 'Directing cinematic scene beats & multi-emotion arc...', lastPrompt: req.prompt });
 
     try {
-      await new Promise(r => setTimeout(r, 200));
-      set({ generationProgress: 30, generationStage: 'Generating expressive storyboard beats...' });
+      await new Promise(r => setTimeout(r, 150));
+      set({ generationProgress: 40, generationStage: 'Solving pupil tracking, objects & particle simulations...' });
 
       const anim = await generateAnimationSequence({
         ...req,
         provider: get().aiSettings.provider,
         apiKey: get().aiSettings.apiKey,
         ollamaUrl: get().aiSettings.ollamaUrl,
-        ollamaModel: get().aiSettings.ollamaModel
+        ollamaModel: get().aiSettings.ollamaModel,
+        openaiEndpoint: get().aiSettings.openaiEndpoint,
+        openaiModel: get().aiSettings.openaiModel
       });
 
-      set({ generationProgress: 60, generationStage: 'Synthesizing facial vector frames & procedural audio...' });
-      await new Promise(r => setTimeout(r, 200));
-
-      set({ generationProgress: 85, generationStage: 'Solving servo kinematics & physical trajectory limits...' });
+      set({ generationProgress: 75, generationStage: 'Synthesizing multi-formant audio & solving servo limits...' });
       const report = validateAnimationQuality(anim);
 
-      await new Promise(r => setTimeout(r, 150));
+      await new Promise(r => setTimeout(r, 100));
+      const { history, historyIndex } = get();
+      const newHistory = history.slice(0, historyIndex + 1);
+      newHistory.push(anim);
+
       set({ 
         currentAnimation: anim, 
         validationReport: report, 
@@ -210,26 +239,33 @@ export const useStudioStore = create<StudioState>((set, get) => ({
         generationProgress: 100, 
         generationStage: 'Complete!',
         currentTime: 0,
-        isPlaying: false
+        isPlaying: false,
+        history: newHistory,
+        historyIndex: newHistory.length - 1
       });
 
-      // Also add to history/library
       get().addToLibrary(anim);
     } catch (err: any) {
       console.error('Generation failed:', err);
-      set({ isGenerating: false, generationStage: 'Error generating sequence.' });
+      set({ isGenerating: false, generationStage: `Generation Error: ${err.message || 'Check connection'}` });
     }
   },
 
   setCurrentAnimation: (anim) => {
     const report = validateAnimationQuality(anim);
-    set({ currentAnimation: anim, validationReport: report, currentTime: 0, isPlaying: false });
+    const { history, historyIndex } = get();
+    const newHistory = history.slice(0, historyIndex + 1);
+    newHistory.push(anim);
+    set({ currentAnimation: anim, validationReport: report, currentTime: 0, isPlaying: false, history: newHistory, historyIndex: newHistory.length - 1 });
   },
 
   updateAnimation: (partial) => {
     const updated = { ...get().currentAnimation, ...partial };
     const report = validateAnimationQuality(updated);
-    set({ currentAnimation: updated, validationReport: report });
+    const { history, historyIndex } = get();
+    const newHistory = history.slice(0, historyIndex + 1);
+    newHistory.push(updated);
+    set({ currentAnimation: updated, validationReport: report, history: newHistory, historyIndex: newHistory.length - 1 });
   },
 
   addToLibrary: (anim) => {
@@ -264,6 +300,16 @@ export const useStudioStore = create<StudioState>((set, get) => ({
       headYaw: 4,
       leftArm: 5,
       rightArm: 6
+    },
+    servoCalibration: {
+      headTrim: 0,
+      leftTrim: 0,
+      rightTrim: 0,
+      headInvert: false,
+      leftInvert: false,
+      rightInvert: false,
+      maxSpeedDegPerSec: 380,
+      maxAccDegPerSec2: 1200
     },
     audioPins: {
       bclk: 15,
@@ -325,13 +371,14 @@ export const useStudioStore = create<StudioState>((set, get) => ({
     provider: 'offline',
     apiKey: '',
     ollamaUrl: 'http://localhost:11434',
-    ollamaModel: 'llama3'
+    ollamaModel: 'llama3',
+    openaiEndpoint: 'https://api.openai.com/v1/chat/completions',
+    openaiModel: 'gpt-4o-mini'
   },
 
   setAISettings: (settings) => set({ aiSettings: { ...get().aiSettings, ...settings } })
 }));
 
-// Initialize initial animation frames on startup
 setTimeout(async () => {
   const store = useStudioStore.getState();
   if (store.currentAnimation.facialKeyframes.length === 0) {

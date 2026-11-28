@@ -1,50 +1,55 @@
-import { ServoFrame, EmotionType, MotionIntensity } from '../../types';
+import { ServoFrame, EmotionType, MotionIntensity, HardwareConfig } from '../../types';
 import { ParsedPromptResult } from '../ai/promptParser';
 
-export function generateServoAnimation(parsed: ParsedPromptResult): ServoFrame[] {
+export function generateServoAnimation(
+  parsed: ParsedPromptResult, 
+  hardwareConfig?: HardwareConfig
+): ServoFrame[] {
   const { emotion, duration, intensity, detectedActions } = parsed;
   const fps = 24;
   const totalFrames = Math.round(duration * fps);
   const frames: ServoFrame[] = [];
 
-  // Intensity multiplier
-  const intensityFactor = intensity === 'energetic' ? 1.3 : intensity === 'subtle' ? 0.6 : 1.0;
+  const intensityFactor = intensity === 'energetic' ? 1.25 : intensity === 'subtle' ? 0.6 : 1.0;
+  const trim = hardwareConfig?.servoCalibration || {
+    headTrim: 0,
+    leftTrim: 0,
+    rightTrim: 0,
+    headInvert: false,
+    leftInvert: false,
+    rightInvert: false,
+    maxSpeedDegPerSec: 380,
+    maxAccDegPerSec2: 1200
+  };
 
-  // Servo Neutral Base Angles:
-  // Head: 90° center (range 30° to 150°)
-  // Left Arm: 90° horizontal, or 20° resting down (range 15° to 165°)
-  // Right Arm: 90° horizontal, or 160° resting down (range 15° to 165°)
+  let prevHead = 90;
+  let prevLeft = 30;
+  let prevRight = 150;
 
   for (let i = 0; i <= totalFrames; i++) {
     const time = i / fps;
-    const progress = time / duration; // 0.0 to 1.0
+    const progress = time / duration;
 
-    // Organic micro-breathing idle jitter (gives life to the robot even when still)
     const microBreathing = Math.sin(time * 2.5) * 1.5;
-
     let headYaw = 90;
     let leftArm = 30;
     let rightArm = 150;
 
     if (detectedActions.armsFlap || emotion === 'celebrating' || emotion === 'excited') {
-      // Enthusiastic Arm Flapping with safe physical speed
       const flapFreq = intensity === 'energetic' ? 6.5 : 5.0;
       const flapAngle = Math.sin(time * flapFreq) * 36 * intensityFactor;
       leftArm = 90 + flapAngle;
       rightArm = 90 - flapAngle;
       headYaw = 90 + Math.sin(time * (flapFreq / 2)) * 14 * intensityFactor;
     } else if (detectedActions.armsWave) {
-      // Waving with Right Arm
       leftArm = 40;
       rightArm = 145 + Math.sin(time * 6.0) * 25;
       headYaw = 80 + Math.sin(time * 3.0) * 8;
     } else if (detectedActions.headScan) {
-      // Scanning Left and Right
       headYaw = 90 + Math.sin(progress * Math.PI * 2) * 35 * intensityFactor;
       leftArm = 35 + Math.sin(time * 2.5) * 8;
       rightArm = 145 - Math.sin(time * 2.5) * 8;
     } else {
-      // Emotion-specific motion profiles
       switch (emotion) {
         case 'happy':
           headYaw = 90 + Math.sin(time * 3.0) * 12 * intensityFactor;
@@ -53,21 +58,20 @@ export function generateServoAnimation(parsed: ParsedPromptResult): ServoFrame[]
           break;
 
         case 'sad':
-          // Head droops slightly, arms down and sluggish
+        case 'crying':
           headYaw = 90 + Math.sin(time * 1.5) * 5;
-          leftArm = 18 + Math.sin(time * 1.2) * 4;
-          rightArm = 162 - Math.sin(time * 1.2) * 4;
+          leftArm = 140; // hands cover face
+          rightArm = 35;
           break;
 
         case 'angry':
-          // Rapid jerky head shakes, arms held high and aggressive
+        case 'irritated':
           headYaw = 90 + (Math.sin(time * 8) > 0 ? 14 : -14) * intensityFactor;
           leftArm = 125 + Math.sin(time * 6) * 12;
           rightArm = 55 - Math.sin(time * 6) * 12;
           break;
 
         case 'curious':
-          // Inquisitive head tilt
           headYaw = 90 + (progress < 0.6 ? 22 : -12);
           leftArm = 55;
           rightArm = 135;
@@ -99,20 +103,30 @@ export function generateServoAnimation(parsed: ParsedPromptResult): ServoFrame[]
       }
     }
 
-    // Smooth entry and exit to ensure graceful starts and ends at neutral
     const easeEnvelope = Math.sin(progress * Math.PI);
     let finalHead = 90 + (headYaw - 90) * easeEnvelope;
     let finalLeft = 30 + (leftArm - 30) * easeEnvelope;
     let finalRight = 150 + (rightArm - 150) * easeEnvelope;
 
-    // Velocity Clamping against previous frame to guarantee SG90 safety (< 420 deg/s)
-    if (frames.length > 0) {
-      const prev = frames[frames.length - 1];
-      const maxDelta = 400 / fps; // max ~16.6 degrees per frame
-      finalHead = clamp(finalHead, prev.headYaw - maxDelta, prev.headYaw + maxDelta);
-      finalLeft = clamp(finalLeft, prev.leftArm - maxDelta, prev.leftArm + maxDelta);
-      finalRight = clamp(finalRight, prev.rightArm - maxDelta, prev.rightArm + maxDelta);
-    }
+    // Apply Inversion if configured
+    if (trim.headInvert) finalHead = 180 - finalHead;
+    if (trim.leftInvert) finalLeft = 180 - finalLeft;
+    if (trim.rightInvert) finalRight = 180 - finalRight;
+
+    // Apply Calibration Trims
+    finalHead += trim.headTrim;
+    finalLeft += trim.leftTrim;
+    finalRight += trim.rightTrim;
+
+    // Strict velocity clamp per frame to guarantee SG90 safety (< 380 deg/s)
+    const maxDelta = (trim.maxSpeedDegPerSec || 380) / fps;
+    finalHead = clamp(finalHead, prevHead - maxDelta, prevHead + maxDelta);
+    finalLeft = clamp(finalLeft, prevLeft - maxDelta, prevLeft + maxDelta);
+    finalRight = clamp(finalRight, prevRight - maxDelta, prevRight + maxDelta);
+
+    prevHead = finalHead;
+    prevLeft = finalLeft;
+    prevRight = finalRight;
 
     frames.push({
       time,

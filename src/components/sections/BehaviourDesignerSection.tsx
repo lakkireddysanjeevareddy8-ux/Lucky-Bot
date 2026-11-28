@@ -1,11 +1,14 @@
 import React, { useState } from 'react';
-import { GitFork, Plus, Play, Sparkles, Layers, Cpu, ArrowRight } from 'lucide-react';
+import { GitFork, Plus, Play, Sparkles, Layers, Cpu, ArrowRight, ShieldCheck, Code } from 'lucide-react';
 import { useStudioStore } from '../../store/useStudioStore';
-import { BehaviourNode, BehaviourEdge } from '../../types';
+import { BehaviourNode, BehaviourEdge, PersonalityType } from '../../types';
 
 export const BehaviourDesignerSection: React.FC = () => {
-  const { behaviourGraph, updateBehaviourGraph, setActiveSection } = useStudioStore();
+  const { behaviourGraph, updateBehaviourGraph, setActiveSection, currentAnimation } = useStudioStore();
   const [selectedNode, setSelectedNode] = useState<string | null>(null);
+  const [personality, setPersonality] = useState<PersonalityType>('cheerful');
+  const [cooldown, setCooldown] = useState(5.0);
+  const [soundThreshold, setSoundThreshold] = useState(65);
 
   const nodes = behaviourGraph.nodes;
   const edges = behaviourGraph.edges;
@@ -17,7 +20,9 @@ export const BehaviourDesignerSection: React.FC = () => {
       type,
       x: 100 + Math.random() * 300,
       y: 100 + Math.random() * 200,
-      properties: {}
+      properties: {
+        cooldownSeconds: cooldown
+      }
     };
     updateBehaviourGraph({
       nodes: [...nodes, newNode],
@@ -31,10 +36,10 @@ export const BehaviourDesignerSection: React.FC = () => {
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-white flex items-center gap-2">
             <GitFork className="w-6 h-6 text-cyan-400" />
-            Companion Behaviour Graph Designer
+            Executable Behaviour State Machine Designer
           </h1>
           <p className="text-xs text-slate-400 mt-1">
-            Build reactive state machines: connect physical touch triggers, sound thresholds, and timers to animated reactions.
+            Design reactive autonomous behaviours: link capacitive touch electrodes and sound triggers to animations with cooldowns and repetition guards.
           </p>
         </div>
 
@@ -58,12 +63,13 @@ export const BehaviourDesignerSection: React.FC = () => {
         {/* Visual Graph Viewport */}
         <div className="lg:col-span-8 space-y-4">
           <div className="bg-[#090d18] rounded-2xl p-5 border border-robot-border shadow-xl min-h-[460px] relative overflow-hidden select-none">
-            {/* Background Grid Pattern */}
             <div className="absolute inset-0 bg-[radial-gradient(#1e293b_1px,transparent_1px)] [background-size:16px_16px] opacity-40 pointer-events-none" />
 
-            {/* Render Nodes */}
             <div className="relative z-10 space-y-4">
-              <div className="text-[11px] font-mono text-slate-400 mb-2">Active State Transition Flows:</div>
+              <div className="flex items-center justify-between text-[11px] font-mono text-slate-400 mb-2">
+                <span>Active State Machine Nodes:</span>
+                <span className="text-cyan-400">Personality: {personality.toUpperCase()} • Cooldown: {cooldown}s</span>
+              </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 {nodes.map((node) => {
@@ -91,7 +97,6 @@ export const BehaviourDesignerSection: React.FC = () => {
 
                       <h4 className="text-sm font-semibold text-slate-100 mt-2">{node.label}</h4>
 
-                      {/* Outgoing edges summary */}
                       <div className="mt-2 pt-2 border-t border-slate-800 text-[11px] font-mono text-slate-400">
                         {edges.filter(e => e.from === node.id).map(e => (
                           <div key={e.id} className="flex items-center gap-1.5 text-cyan-300/80">
@@ -108,57 +113,70 @@ export const BehaviourDesignerSection: React.FC = () => {
           </div>
         </div>
 
-        {/* Right: Selected Node Properties */}
+        {/* Right: Node Properties & Personality Settings */}
         <div className="lg:col-span-4 space-y-4">
           <div className="bg-robot-card rounded-2xl p-5 border border-robot-border shadow-xl space-y-4">
             <h3 className="text-xs font-semibold text-slate-200 pb-2 border-b border-slate-800">
-              Node Configuration
+              Autonomous Behaviour Profile
             </h3>
 
-            {selectedNode ? (
-              <div className="space-y-3 text-xs">
-                <div>
-                  <label className="text-[11px] font-mono text-slate-400 block mb-1">Node Title</label>
-                  <input
-                    type="text"
-                    value={nodes.find(n => n.id === selectedNode)?.label || ''}
-                    onChange={(e) => {
-                      const updated = nodes.map(n => n.id === selectedNode ? { ...n, label: e.target.value } : n);
-                      updateBehaviourGraph({ nodes: updated, edges });
-                    }}
-                    className="w-full bg-[#0c101d] border border-robot-border rounded-lg px-2.5 py-1.5 text-xs text-slate-200"
-                  />
-                </div>
-
-                <div>
-                  <label className="text-[11px] font-mono text-slate-400 block mb-1">Trigger Event Source</label>
-                  <select className="w-full bg-[#0c101d] border border-robot-border rounded-lg px-2.5 py-1.5 text-xs text-slate-200">
-                    <option value="touch_head">Head Touch (Pin 1)</option>
-                    <option value="touch_left">Left Arm Touch (Pin 2)</option>
-                    <option value="sound_mic">INMP441 Sound Peak (&gt;65dB)</option>
-                    <option value="idle_timeout">Idle Standby Timer (15s)</option>
-                  </select>
-                </div>
-
-                <div className="pt-2">
-                  <button
-                    onClick={() => {
-                      const updatedNodes = nodes.filter(n => n.id !== selectedNode);
-                      const updatedEdges = edges.filter(e => e.from !== selectedNode && e.to !== selectedNode);
-                      updateBehaviourGraph({ nodes: updatedNodes, edges: updatedEdges });
-                      setSelectedNode(null);
-                    }}
-                    className="w-full py-2 rounded-xl text-xs font-mono text-red-400 hover:bg-red-950/40 border border-red-900/50 transition"
-                  >
-                    Delete Node
-                  </button>
-                </div>
+            <div className="space-y-3 text-xs">
+              <div>
+                <label className="text-[11px] font-mono text-slate-400 block mb-1">Companion Personality</label>
+                <select
+                  value={personality}
+                  onChange={(e) => setPersonality(e.target.value as PersonalityType)}
+                  className="w-full bg-[#0c101d] border border-robot-border rounded-lg px-2.5 py-1.5 text-xs text-slate-200"
+                >
+                  <option value="cheerful">Cheerful (Frequent purrs & waves)</option>
+                  <option value="curious">Curious (Inquisitive scanning & head tilts)</option>
+                  <option value="shy">Shy (Cautious touch reactions & soft blushes)</option>
+                  <option value="feisty">Feisty (Playful teasing & fast flutters)</option>
+                  <option value="zen">Zen (Calm micro-movements & soft drones)</option>
+                  <option value="playful">Playful (Spontaneous dances & games)</option>
+                </select>
               </div>
-            ) : (
-              <p className="text-xs text-slate-500 py-6 text-center">
-                Click any node on the graph to configure triggers and conditions.
-              </p>
-            )}
+
+              <div>
+                <label className="text-[11px] font-mono text-slate-400 block mb-1">
+                  Interaction Cooldown: {cooldown}s
+                </label>
+                <input
+                  type="range"
+                  min={1}
+                  max={20}
+                  step={0.5}
+                  value={cooldown}
+                  onChange={(e) => setCooldown(parseFloat(e.target.value))}
+                  className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded"
+                />
+              </div>
+
+              <div>
+                <label className="text-[11px] font-mono text-slate-400 block mb-1">
+                  INMP441 Sound Trigger Threshold: {soundThreshold} dB
+                </label>
+                <input
+                  type="range"
+                  min={40}
+                  max={90}
+                  step={1}
+                  value={soundThreshold}
+                  onChange={(e) => setSoundThreshold(parseInt(e.target.value))}
+                  className="w-full accent-cyan-400 cursor-pointer h-1.5 bg-slate-800 rounded"
+                />
+              </div>
+
+              <div className="p-3 rounded-xl bg-cyan-950/20 border border-cyan-800/40 text-[11px] text-cyan-300 font-mono space-y-1">
+                <div className="flex items-center gap-1.5">
+                  <ShieldCheck className="w-4 h-4 text-cyan-400" />
+                  <span className="font-semibold">Repetition Guard Active</span>
+                </div>
+                <p className="text-slate-400 leading-relaxed">
+                  The ESP32 runtime state machine enforces weighted anti-repetition to prevent playing the same reaction twice in a row.
+                </p>
+              </div>
+            </div>
           </div>
         </div>
       </div>
